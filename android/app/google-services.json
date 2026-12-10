@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "458246123903",
+    "project_id": "bearcord",
+    "storage_bucket": "bearcord.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:458246123903:android:07982a3e475662ff72aa4a",
+        "android_client_info": {
+          "package_name": "tailsbear.ru.bearcord"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA2VM5fuVKtfKFA6S5FIGvSr_bIsjt1vaY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
