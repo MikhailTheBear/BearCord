@@ -1678,8 +1678,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         chatState.messages[index];
 
         final isMyMessage =
-            message.userId ==
-                currentUserId;
+            message.userId == currentUserId;
+        final rawPeerReadAt = chatState.peerLastReadAt;
+        final peerReadAt = rawPeerReadAt == null
+            ? null
+            : DateTime.tryParse(rawPeerReadAt.replaceFirst(' ', 'T'));
+        final isMessageRead = chatState.room?.isDm == true &&
+            isMyMessage &&
+            peerReadAt != null &&
+            !message.createdAt.isAfter(peerReadAt);
 
         Message? repliedMessage;
         if (message.repliedTo != null) {
@@ -1704,6 +1711,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
             isMy:
             isMyMessage,
+            showReadStatus: chatState.room?.isDm == true,
+            isRead: isMessageRead,
 
             onEdit:
                 (newText) {

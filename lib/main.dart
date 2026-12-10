@@ -16,6 +16,8 @@ import 'core/services/app_preferences.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/firebase_push_provider.dart';
 import 'core/api/api_client.dart';
+import 'core/utils/media_url.dart';
+import 'features/rooms/providers/rooms_provider.dart';
 
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
@@ -197,6 +199,25 @@ class _BearCordAppState extends ConsumerState<BearCordApp> {
 
     if (navigator == null) return;
 
+    String? peerAvatar = MediaUrl.resolve(data['from_avatar']?.toString());
+    if (peerAvatar == null && peerId > 0) {
+      for (final room in ref.read(roomsProvider).rooms) {
+        if (room.participant?.id == peerId &&
+            room.participant?.avatar?.trim().isNotEmpty == true) {
+          peerAvatar = MediaUrl.resolve(room.participant!.avatar);
+          break;
+        }
+        for (final participant in room.participants) {
+          if (participant.id == peerId &&
+              participant.avatar?.trim().isNotEmpty == true) {
+            peerAvatar = MediaUrl.resolve(participant.avatar);
+            break;
+          }
+        }
+        if (peerAvatar != null) break;
+      }
+    }
+
     navigator.push(
       MaterialPageRoute(
         fullscreenDialog: true,
@@ -206,7 +227,7 @@ class _BearCordAppState extends ConsumerState<BearCordApp> {
           peerName: data['from_nick']?.toString().isNotEmpty == true
               ? data['from_nick'].toString()
               : 'Пользователь',
-          peerAvatar: data['from_avatar']?.toString(),
+          peerAvatar: peerAvatar,
           callId: callId,
           media: data['media']?.toString() == 'video'
               ? 'video'

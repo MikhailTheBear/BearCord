@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '/core/services/storage_service.dart';
 import '/core/providers/auth_provider.dart'; // ← путь к вашему authProvider
 import 'beardiary.dart';
+import '../api/api_client.dart';
+import '../../features/chat/screens/chat_screen.dart';
 
 /// Handles BearCord deep links:
 /// - bearcord://auth?auth_data=...
@@ -69,6 +71,22 @@ class DeepLinkService {
       return;
     }
 
+    // bearcord://chat?code=ROOM_CODE (also accepts ?room=... or ?chat=...)
+    if (uri.host == 'chat') {
+      final code = (uri.queryParameters['code'] ??
+              uri.queryParameters['room'] ??
+              uri.queryParameters['chat'] ??
+              (uri.query.isNotEmpty ? uri.query : null) ??
+              (uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null))
+          ?.trim();
+      if (code == null || code.isEmpty) {
+        debugPrint('Chat deep link is missing room code');
+        return;
+      }
+      await _openChat(code);
+      return;
+    }
+
     // Existing authentication link.
     if (uri.host == 'auth') {
       final authDataUrl = uri.queryParameters['auth_data'];
@@ -100,6 +118,58 @@ class DeepLinkService {
     }
 
     debugPrint('Unknown BearCord deep-link action: ${uri.host}');
+  }
+
+  Future<void> _openChat(String code) async {
+    if (_handlingUri) return;
+    _handlingUri = true;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final navigator = navigatorKey.currentState;
+      if (navigator == null) return;
+
+      final authState = _container.read(authProvider);
+      if (!authState.isAuthenticated || authState.user == null) {
+        debugPrint('Chat deep link received while signed out');
+        navigator.pushNamed('/login');
+        return;
+      }
+
+      final api = ApiClient();
+      try {
+        var rooms = await api.getRooms();
+        final exists = rooms.any((room) => room.code == code);
+        if (!exists) {
+          // A room code can be an invitation code. Ask the API to join;
+          // the server remains responsible for validating access.
+          await api.joinRoom(code);
+          rooms = await api.getRooms();
+          if (!rooms.any((room) => room.code == code)) {
+            throw Exception('Чат не найден или нет доступа');
+          }
+        }
+      } finally {
+        api.dispose();
+      }
+
+      if (navigatorKey.currentState == null) return;
+      await navigatorKey.currentState!.push(
+        MaterialPageRoute<void>(
+          settings: RouteSettings(name: '/chat', arguments: code),
+          builder: (_) => ChatScreen(code: code),
+        ),
+      );
+    } catch (error) {
+      debugPrint('Could not open chat from deep link: $error');
+      final context = navigatorKey.currentContext;
+      if (context != null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Не удалось открыть чат: $error')),
+        );
+      }
+    } finally {
+      _handlingUri = false;
+    }
   }
 
   Future<void> _openBearDiary() async {

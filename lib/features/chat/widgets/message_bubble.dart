@@ -1,13 +1,19 @@
 
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'message_rich_text.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../config/app_theme.dart';
+import '../../../core/api/api_client.dart';
 import '../../../config/app_localizations.dart';
 import '../../../core/models/message.dart';
 import '../../../core/services/app_haptics.dart';
+import '../../../core/services/message_translation_service.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import 'media/audio_message_player.dart';
 import 'media/video_message_player.dart';
@@ -16,6 +22,8 @@ class MessageBubble extends StatelessWidget {
 final Message message;
 final Message? repliedMessage;
 final bool isMy;
+final bool showReadStatus;
+final bool isRead;
 final Function(String) onEdit;
 final VoidCallback onDelete;
 final Function(String) onReaction;
@@ -27,6 +35,8 @@ super.key,
 required this.message,
 this.repliedMessage,
 required this.isMy,
+this.showReadStatus = true,
+this.isRead = false,
 required this.onEdit,
 required this.onDelete,
 required this.onReaction,
@@ -191,9 +201,19 @@ void _showContextMenu(BuildContext context) async {
   );
   final options = <PopupMenuEntry<String>>[
     if (!message.isDeleted) PopupMenuItem(value: 'add_reaction', child: ListTile(dense: true, leading: Icon(Icons.add_reaction_outlined), title: Text(AppStrings.t('add_reaction')))),
+    if (!message.isDeleted && message.hasFile)
+      PopupMenuItem(
+        value: 'download',
+        child: ListTile(
+          dense: true,
+          leading: Icon(Icons.download_rounded),
+          title: Text('Скачать'),
+        ),
+      ),
     if (!message.isDeleted && onReply != null) PopupMenuItem(value: 'reply', child: ListTile(dense: true, leading: Icon(Icons.reply_rounded), title: Text(AppStrings.t('reply')))),
     if (!message.isDeleted && onForward != null) PopupMenuItem(value: 'forward', child: ListTile(dense: true, leading: Icon(Icons.forward_rounded), title: Text(AppStrings.t('forward')))),
     if (message.content.isNotEmpty) PopupMenuItem(value: 'copy', child: ListTile(dense: true, leading: Icon(Icons.copy_rounded), title: Text(AppStrings.t('copy')))),
+    if (!message.isDeleted && message.isText && message.content.trim().isNotEmpty) PopupMenuItem(value: 'translate', child: ListTile(dense: true, leading: Icon(Icons.translate_rounded), title: Text('Перевести'))),
     if (isMy && message.isText) PopupMenuItem(value: 'edit', child: ListTile(dense: true, leading: Icon(Icons.edit_rounded), title: Text(AppStrings.t('edit')))),
     if (isMy) PopupMenuItem(value: 'delete', child: ListTile(dense: true, leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error), title: Text(AppStrings.t('delete'), style: TextStyle(color: AppTheme.error)))),
   ];
@@ -206,11 +226,57 @@ void _showContextMenu(BuildContext context) async {
     return;
   }
   switch (action) {
+    case 'download': _downloadFile(context); break;
     case 'reply': onReply?.call(); break;
     case 'forward': onForward?.call(); break;
     case 'copy': _copyText(context); break;
+    case 'translate': await _translateMessage(context); break;
     case 'edit': _showEditDialog(context); break;
     case 'delete': _showDeleteDialog(context); break;
+  }
+}
+
+Future<void> _translateMessage(BuildContext context) async {
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const AlertDialog(
+      content: Row(
+        children: [
+          SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+          SizedBox(width: 14),
+          Expanded(child: Text('Переводим сообщение…')),
+        ],
+      ),
+    ),
+  );
+  try {
+    final language = AppStrings.languageNotifier.value;
+    final translated = await MessageTranslationService.instance.translate(
+      message.content,
+      targetLanguage: language,
+    );
+    if (!context.mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Перевод'),
+        content: SingleChildScrollView(child: SelectableText(translated)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Не удалось перевести: $error')),
+    );
   }
 }
 
@@ -658,13 +724,13 @@ FontStyle.italic,
 ),
 ],
 
-if (isMy) ...[
-SizedBox(width: 5),
-Icon(
-Icons.done_all_rounded,
-color: AppTheme.primary,
-size: 13,
-),
+if (isMy && showReadStatus) ...[
+  SizedBox(width: 5),
+  Icon(
+    isRead ? Icons.done_all_rounded : Icons.check_rounded,
+    color: isRead ? AppTheme.primary : AppTheme.textMuted,
+    size: 13,
+  ),
 ],
 ],
 ),
@@ -751,14 +817,7 @@ _buildReactions(),
       return _buildFileContent(context);
     }
 
-    return SelectableText(
-      message.content,
-      style: TextStyle(
-        color: AppTheme.textPrimary,
-        fontSize: 14.5,
-        height: 1.38,
-      ),
-    );
+    return MessageRichText(data: message.content);
   }
 
 // ============================================================
@@ -1062,6 +1121,97 @@ fontSize: 12,
 // FILE
 // ============================================================
 
+  Future<void> _downloadFile(BuildContext context) async {
+    final rawUrl = message.fileUrl?.trim().isNotEmpty == true
+        ? message.fileUrl!.trim()
+        : message.content.trim();
+    if (rawUrl.isEmpty) {
+      _showFileMessage(context, AppStrings.t('no_file_link'));
+      return;
+    }
+
+    final url = _resolveUrl(rawUrl);
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      _showFileMessage(context, AppStrings.t('open_file_error'));
+      return;
+    }
+
+    var fileName = message.fileName?.trim() ?? '';
+    if (fileName.isEmpty) {
+      fileName = uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.last
+          : 'BearCord-файл';
+    }
+    fileName = fileName.split('/').last.split('\\').last;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text('Скачивание $fileName…')),
+            ],
+          ),
+          duration: const Duration(seconds: 30),
+        ),
+      );
+
+    try {
+      final token = await ApiClient().getToken();
+      final response = await Dio().get<List<int>>(
+        url,
+        options: Options(
+          responseType: ResponseType.bytes,
+          followRedirects: true,
+          headers: {
+            if (token != null && token.isNotEmpty)
+              'Authorization': 'Bearer $token',
+          },
+        ),
+      );
+
+      final bytes = response.data;
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Пустой файл');
+      }
+
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+
+      final savedPath = await FilePicker.saveFile(
+        dialogTitle: 'Сохранить файл',
+        fileName: fileName,
+        bytes: Uint8List.fromList(bytes),
+      );
+
+      if (!context.mounted || savedPath == null) return;
+      _showFileMessage(context, 'Файл сохранён');
+    } catch (error) {
+      debugPrint('FILE DOWNLOAD ERROR: $error');
+      if (!context.mounted) return;
+      _showFileMessage(context, 'Не удалось скачать файл');
+    }
+  }
+
+  void _showFileMessage(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
   Widget _buildFileContent(BuildContext context) {
     IconData icon = Icons.insert_drive_file_rounded;
 
@@ -1076,56 +1226,7 @@ fontSize: 12,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () async {
-          final rawUrl = message.fileUrl?.trim() ?? '';
-
-          if (rawUrl.isEmpty) {
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text(AppStrings.t('no_file_link')),
-                ),
-              );
-            return;
-          }
-
-          final url = _resolveUrl(rawUrl);
-          final uri = Uri.tryParse(url);
-
-          if (uri == null) {
-            return;
-          }
-
-          try {
-            final launched = await launchUrl(
-              uri,
-              mode: LaunchMode.externalApplication,
-            );
-
-            if (!launched && context.mounted) {
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(AppStrings.t('open_file_error')),
-                  ),
-                );
-            }
-          } catch (e) {
-            debugPrint('FILE OPEN ERROR: $e');
-
-            if (context.mounted) {
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(AppStrings.t('open_file_error')),
-                  ),
-                );
-            }
-          }
-        },
+        onTap: () => _downloadFile(context),
         child: Container(
           constraints: BoxConstraints(
             minWidth: 240,

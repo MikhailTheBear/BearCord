@@ -8,6 +8,16 @@ import '../models/message.dart';
 import '../models/room.dart';
 import '../models/user.dart';
 
+class MessagesPage {
+  final List<Message> messages;
+  final String? peerLastReadAt;
+
+  const MessagesPage({
+    required this.messages,
+    this.peerLastReadAt,
+  });
+}
+
 class ApiClient {
 static const String baseUrl =
 'https://hub.tailsbear.ru/bearcord/api/v2.php';
@@ -468,6 +478,47 @@ Future<Map<String, dynamic>> manageGroup({
   );
 }
 
+/// Uploads and assigns a group avatar through the dedicated API endpoint.
+Future<Map<String, dynamic>> uploadGroupAvatar({
+  required String code,
+  required File file,
+}) async {
+  if (!await file.exists()) {
+    throw Exception('Файл не найден: ${file.path}');
+  }
+
+  final fileSize = await file.length();
+  if (fileSize > 5 * 1024 * 1024) {
+    throw Exception('Размер изображения не должен превышать 5 МБ');
+  }
+
+  final token = await getToken();
+  final request = http.MultipartRequest(
+    'POST',
+    Uri.parse('$baseUrl?action=upload_group_avatar'),
+  );
+
+  request.headers.addAll({
+    'Accept': 'application/json',
+    if (token != null && token.isNotEmpty)
+      'Authorization': 'Bearer $token',
+  });
+  request.fields['code'] = code;
+  request.files.add(
+    await http.MultipartFile.fromPath(
+      'file',
+      file.path,
+      filename: file.path.split('/').last,
+    ),
+  );
+
+  final streamedResponse = await _client
+      .send(request)
+      .timeout(const Duration(minutes: 2));
+  final response = await http.Response.fromStream(streamedResponse);
+  return _parseResponse(response);
+}
+
 Future<void> addBotToGroup({
   required String code,
   required int botUserId,
@@ -532,31 +583,43 @@ String code, {
 int limit = 50,
 int offset = 0,
 }) async {
-final uri = Uri.parse(
-'$baseUrl?action=messages'
-'&code=${Uri.encodeQueryComponent(code)}'
-'&limit=$limit'
-'&offset=$offset',
-);
-
-final data = await _request(
-'GET',
-uri,
-);
-
-final messages = data['messages'];
-
-if (messages is! List) {
-return [];
+  final page = await getMessagesPage(
+    code,
+    limit: limit,
+    offset: offset,
+  );
+  return page.messages;
 }
 
-return messages
-    .map(
-(json) => Message.fromJson(
-json as Map<String, dynamic>,
-),
-)
-    .toList();
+/// Loads messages together with the other participant's read cursor.
+/// The web client uses the same `peer_last_read_at` API field.
+Future<MessagesPage> getMessagesPage(
+  String code, {
+  int limit = 50,
+  int offset = 0,
+}) async {
+  final uri = Uri.parse(
+    '$baseUrl?action=messages'
+    '&code=${Uri.encodeQueryComponent(code)}'
+    '&limit=$limit'
+    '&offset=$offset',
+  );
+
+  final data = await _request('GET', uri);
+  final rawMessages = data['messages'];
+  final messages = rawMessages is List
+      ? rawMessages
+          .whereType<Map>()
+          .map((json) => Message.fromJson(
+                Map<String, dynamic>.from(json),
+              ))
+          .toList()
+      : <Message>[];
+
+  return MessagesPage(
+    messages: messages,
+    peerLastReadAt: data['peer_last_read_at']?.toString(),
+  );
 }
 
 

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import '../../../core/api/api_client.dart';
-
+import '../../../core/services/call_sounds.dart';
 import '../../../config/app_theme.dart';
 import '../../../core/services/websocket_service.dart';
 
@@ -69,7 +69,11 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
     _events = _ws.events.listen(_handleEvent);
     if (!mounted) return;
     if (widget.incoming) {
-      setState(() => _status = _video ? 'Входящий видеозвонок' : 'Входящий аудиозвонок');
+      setState(() => _status = _video
+          ? 'Входящий видеозвонок'
+          : 'Входящий аудиозвонок');
+
+      await CallSounds.incoming();
     } else {
       _accepted = true;
       await _startOutgoing();
@@ -106,6 +110,7 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
       setState(() {
         _connected = state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
         if (_connected) {
+          unawaited(CallSounds.stop());
           _status = 'На связи';
         } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
           _status = 'Соединяем…';
@@ -155,6 +160,7 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
         data: {'from_nick': widget.callerName, 'from_avatar': widget.callerAvatar ?? ''},
       );
       if (!ringSent) throw Exception('Нет соединения с сервером звонков');
+      await CallSounds.stop();
       final offer = await _peerConnection!.createOffer();
       await _peerConnection!.setLocalDescription(offer);
       _send('offer', {'data': {'sdp': offer.sdp, 'type': offer.type}});
@@ -201,12 +207,14 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
         if (_accepted) _handleOffer(event['data']);
         break;
       case 'answer':
+        unawaited(CallSounds.stop());
         _handleAnswer(event['data']);
         break;
       case 'ice':
         _handleIce(event['data']);
         break;
       case 'resume':
+        unawaited(CallSounds.stop());
         if (!widget.incoming && _accepted) _restartOffer();
         break;
       case 'reject':
@@ -309,6 +317,7 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
   Future<void> _finish({bool sendSignal = true, String? message}) async {
     if (_ending) return;
     _ending = true;
+    await CallSounds.stop();
     if (sendSignal && await _ws.ensureConnected(widget.currentUserId)) {
       _send(_accepted ? 'end' : 'reject');
     }
@@ -325,6 +334,7 @@ class _DirectCallScreenState extends State<DirectCallScreen> {
 
   @override
   void dispose() {
+    unawaited(CallSounds.stop());
     _events?.cancel();
     if (DirectCallScreen.activeCallId == widget.callId) DirectCallScreen.activeCallId = null;
     if (!_ending) {

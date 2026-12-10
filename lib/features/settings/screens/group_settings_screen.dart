@@ -1,9 +1,12 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../config/app_theme.dart';
 import '../../../config/app_localizations.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/models/room.dart';
+import '../../../core/utils/media_url.dart';
 
 class GroupSettingsScreen extends StatefulWidget {
   final Room room;
@@ -24,6 +27,8 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   late final TextEditingController _nameController;
   late final TextEditingController _codeController;
   bool _saving = false;
+  bool _avatarSaving = false;
+  String? _avatarUrl;
   late final List<Participant> _members;
 
   bool get _isOwner => widget.room.ownerId == widget.currentUserId;
@@ -33,6 +38,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     super.initState();
     _nameController = TextEditingController(text: widget.room.name ?? '');
     _codeController = TextEditingController(text: widget.room.code);
+    _avatarUrl = widget.room.avatar;
     _members = List<Participant>.of(widget.room.participants);
   }
 
@@ -78,6 +84,43 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pickGroupAvatar() async {
+    if (!_isOwner || _avatarSaving) return;
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 88,
+        maxWidth: 1200,
+      );
+      if (picked == null) return;
+      setState(() => _avatarSaving = true);
+
+      final uploaded = await _api.uploadGroupAvatar(
+        code: widget.room.code,
+        file: File(picked.path),
+      );
+      final rawUrl = uploaded['avatar']?.toString() ??
+          uploaded['url']?.toString();
+      final resolved = MediaUrl.resolve(rawUrl);
+      if (resolved == null) {
+        throw Exception('Сервер не вернул ссылку на аватар группы');
+      }
+
+      if (!mounted) return;
+      setState(() => _avatarUrl = resolved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Аватарка группы обновлена')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось изменить аватарку: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _avatarSaving = false);
     }
   }
 
@@ -176,6 +219,36 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
               ),
               child: Column(
                 children: [
+                  Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      CircleAvatar(
+                        radius: 42,
+                        backgroundColor: AppTheme.surfaceLight,
+                        backgroundImage: _avatarUrl != null && _avatarUrl!.isNotEmpty
+                            ? NetworkImage(_avatarUrl!)
+                            : null,
+                        child: _avatarUrl == null || _avatarUrl!.isEmpty
+                            ? Icon(Icons.groups_rounded, size: 36, color: AppTheme.primary)
+                            : null,
+                      ),
+                      Material(
+                        color: AppTheme.primary,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: _avatarSaving ? null : _pickGroupAvatar,
+                          child: Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: _avatarSaving
+                                ? const SizedBox(width: 17, height: 17, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                                : const Icon(Icons.camera_alt_rounded, size: 17, color: Colors.black),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
                   TextField(
                     controller: _nameController,
                     maxLength: 50,

@@ -10,6 +10,7 @@ import '../../../config/app_theme.dart';
 import '../../../config/app_localizations.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/models/room.dart';
+import '../../../core/utils/media_url.dart';
 import '../../../core/api/api_client.dart';
 import '../providers/rooms_provider.dart';
 import '../widgets/room_item.dart';
@@ -98,6 +99,25 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                     );
                   } else if (callId.isNotEmpty && _shownIncomingCallId != callId) {
                     _shownIncomingCallId = callId;
+                    final callerId = int.tryParse('${event['from_user_id']}') ?? 0;
+                    String? callerAvatar = MediaUrl.resolve(event['from_avatar']?.toString());
+                    if (callerAvatar == null && callerId > 0) {
+                      for (final room in ref.read(roomsProvider).rooms) {
+                        if (room.participant?.id == callerId &&
+                            room.participant?.avatar?.trim().isNotEmpty == true) {
+                          callerAvatar = MediaUrl.resolve(room.participant!.avatar);
+                          break;
+                        }
+                        for (final participant in room.participants) {
+                          if (participant.id == callerId &&
+                              participant.avatar?.trim().isNotEmpty == true) {
+                            callerAvatar = MediaUrl.resolve(participant.avatar);
+                            break;
+                          }
+                        }
+                        if (callerAvatar != null) break;
+                      }
+                    }
                     Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(
                         fullscreenDialog: true,
@@ -105,7 +125,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                           currentUserId: user.id,
                           peerId: int.tryParse('${event['from_user_id']}') ?? 0,
                           peerName: event['from_nick']?.toString() ?? 'Пользователь',
-                          peerAvatar: event['from_avatar']?.toString(),
+                          peerAvatar: callerAvatar,
                           callId: callId,
                           media: event['media']?.toString() == 'video' ? 'video' : 'audio',
                           incoming: true,

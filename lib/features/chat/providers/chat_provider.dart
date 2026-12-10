@@ -31,6 +31,7 @@ class ChatState {
   final bool isLoading;
   final bool isSending;
   final String? error;
+  final String? peerLastReadAt;
 
   const ChatState({
     this.room,
@@ -38,6 +39,7 @@ class ChatState {
     this.isLoading = false,
     this.isSending = false,
     this.error,
+    this.peerLastReadAt,
   });
 
   ChatState copyWith({
@@ -46,7 +48,9 @@ class ChatState {
     bool? isLoading,
     bool? isSending,
     String? error,
+    String? peerLastReadAt,
     bool clearError = false,
+    bool clearPeerLastReadAt = false,
   }) {
     return ChatState(
       room: room ?? this.room,
@@ -54,6 +58,9 @@ class ChatState {
       isLoading: isLoading ?? this.isLoading,
       isSending: isSending ?? this.isSending,
       error: clearError ? null : (error ?? this.error),
+      peerLastReadAt: clearPeerLastReadAt
+          ? null
+          : (peerLastReadAt ?? this.peerLastReadAt),
     );
   }
 }
@@ -193,7 +200,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
         }
       }
 
-      final messages = await _api.getMessages(roomCode);
+      final page = await _api.getMessagesPage(roomCode);
 
       if (!_canUpdate(operationId)) {
         return;
@@ -201,7 +208,9 @@ class ChatNotifier extends StateNotifier<ChatState> {
 
       state = state.copyWith(
         room: room,
-        messages: messages,
+        messages: page.messages,
+        peerLastReadAt: page.peerLastReadAt,
+        clearPeerLastReadAt: page.peerLastReadAt == null,
         isLoading: false,
         clearError: true,
       );
@@ -241,14 +250,16 @@ class ChatNotifier extends StateNotifier<ChatState> {
         clearError: true,
       );
 
-      final messages = await _api.getMessages(roomCode);
+      final page = await _api.getMessagesPage(roomCode);
 
       if (!_canUpdate(operationId)) {
         return;
       }
 
       state = state.copyWith(
-        messages: messages,
+        messages: page.messages,
+        peerLastReadAt: page.peerLastReadAt,
+        clearPeerLastReadAt: page.peerLastReadAt == null,
         isLoading: false,
         clearError: true,
       );
@@ -315,20 +326,30 @@ class ChatNotifier extends StateNotifier<ChatState> {
     _isLoadingMessages = true;
 
     try {
-      final messages =
-      await _api.getMessages(roomCode);
+      final page = await _api.getMessagesPage(roomCode);
+      final messages = page.messages;
 
       if (!_canUpdatePolling(pollingId)) {
         return;
       }
 
-      if (!_messagesChanged(messages)) {
+      final messagesChanged = _messagesChanged(messages);
+      final readCursorChanged =
+          page.peerLastReadAt != state.peerLastReadAt;
+      if (!messagesChanged && !readCursorChanged) {
         return;
       }
 
       state = state.copyWith(
         messages: messages,
+        peerLastReadAt: page.peerLastReadAt,
+        clearPeerLastReadAt: page.peerLastReadAt == null,
       );
+
+      // The chat is currently open, so acknowledge newly received messages.
+      if (messagesChanged && messages.isNotEmpty) {
+        await markMessagesRead();
+      }
     } catch (_) {
       // Ошибки polling пользователю не показываем.
     } finally {

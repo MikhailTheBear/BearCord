@@ -59,6 +59,38 @@ widget.onTypingChanged?.call(widget.controller.text);
 }
 }
 
+void _applyFormatting(String format) {
+  final controller = widget.controller;
+  final selection = controller.selection;
+  final text = controller.text;
+  final hasSelection = selection.isValid && !selection.isCollapsed;
+  final start = hasSelection ? selection.start : text.length;
+  final end = hasSelection ? selection.end : text.length;
+  final selected = hasSelection ? text.substring(start, end) : '';
+
+  late String before;
+  late String after;
+  late String placeholder;
+  switch (format) {
+    case 'bold': before = '**'; after = '**'; placeholder = 'жирный текст'; break;
+    case 'italic': before = '*'; after = '*'; placeholder = 'курсив'; break;
+    case 'strike': before = '~~'; after = '~~'; placeholder = 'зачёркнутый текст'; break;
+    case 'code': before = '`'; after = '`'; placeholder = 'код'; break;
+    case 'codeblock': before = '```\n'; after = '\n```'; placeholder = 'код'; break;
+    case 'quote': before = '> '; after = ''; placeholder = 'цитата'; break;
+    case 'link': before = '['; after = '](https://)'; placeholder = 'текст ссылки'; break;
+    case 'math': before = r'\('; after = r'\)'; placeholder = r'x^2 + y^2 = z^2'; break;
+    default: return;
+  }
+
+  final content = selected.isNotEmpty ? selected : placeholder;
+  final replacement = '$before$content$after';
+  controller.value = TextEditingValue(
+    text: text.replaceRange(start, end, replacement),
+    selection: TextSelection.collapsed(offset: start + before.length + content.length),
+  );
+}
+
 void _sendMessage() {
 final text = widget.controller.text.trim();
 
@@ -287,6 +319,25 @@ size: compact ? 40 : 44,
 ),
 
 SizedBox(width: compact ? 6 : 8),
+
+PopupMenuButton<String>(
+  tooltip: 'Форматирование',
+  icon: Icon(Icons.text_format_rounded, color: AppTheme.textSecondary, size: 21),
+  padding: EdgeInsets.zero,
+  onSelected: _applyFormatting,
+  itemBuilder: (_) => const [
+    PopupMenuItem(value: 'bold', child: Text('Жирный')),
+    PopupMenuItem(value: 'italic', child: Text('Курсив')),
+    PopupMenuItem(value: 'strike', child: Text('Зачёркнутый')),
+    PopupMenuItem(value: 'code', child: Text('Код')),
+    PopupMenuItem(value: 'codeblock', child: Text('Блок кода')),
+    PopupMenuItem(value: 'quote', child: Text('Цитата')),
+    PopupMenuItem(value: 'link', child: Text('Ссылка')),
+    PopupMenuItem(value: 'math', child: Text('LaTeX-формула')),
+  ],
+),
+
+SizedBox(width: compact ? 4 : 6),
 
 Expanded(
 child: AnimatedContainer(
