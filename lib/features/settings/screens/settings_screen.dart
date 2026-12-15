@@ -20,20 +20,37 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  bool _themesExpanded = false;
   bool _hapticsEnabled = AppPreferences.hapticsEnabled;
   bool _liveActivitiesEnabled = AppPreferences.liveActivitiesEnabled;
   bool _savingLiveActivities = false;
+  String _themeLabel(String key) {
+    return AppStrings.t('theme_$key');
+  }
   String _version = 'BearCord';
   String _theme = AppPreferences.theme;
   String _language = AppPreferences.language;
-  static const _themes = <(String, String, Color)>[
-    ('dark', 'Dark', Color(0xFFFFD000)), ('light', 'Light', Color(0xFFF5B301)), ('contrast', 'Contrast', Color(0xFFFFEE00)),
-    ('midnight', 'Midnight', Color(0xFF6EA8FF)), ('forest', 'Forest', Color(0xFF4ADE80)), ('rose', 'Rose', Color(0xFFF472B6)),
-    ('mars', 'Mars', Color(0xFFC1442E)), ('lava', 'Lava', Color(0xFFF97316)), ('neon', 'Neon', Color(0xFFA3E635)),
-    ('violet', 'Violet', Color(0xFFA855F7)), ('mint', 'Mint', Color(0xFF2DD4BF)), ('ocean', 'Ocean', Color(0xFF38BDF8)),
-    ('dune', 'Dune', Color(0xFFF59E0B)), ('coffee', 'Coffee', Color(0xFFD97706)), ('amour', 'Amour', Color(0xFFDC2626)),
-    ('space', 'Space', Color(0xFF818CF8)), ('sunset', 'Sunset', Color(0xFFFB923C)), ('steel', 'Steel', Color(0xFF94A3B8)),
-    ('apple', 'Apple', Color(0xFF23A55A)), ('melissa', 'Melissa', Color(0xFF14B8A6)),
+  static const _themes = <(String, String, Color, Color)>[
+    ('dark', 'Dark', Color(0xFFFFD000), Color(0xFF090909)),
+    ('light', 'Light', Color(0xFFF5B301), Color(0xFFF5F5F5)),
+    ('contrast', 'Contrast', Color(0xFFFFEE00), Color(0xFF000000)),
+    ('midnight', 'Midnight', Color(0xFF6EA8FF), Color(0xFF080D1A)),
+    ('forest', 'Forest', Color(0xFF4ADE80), Color(0xFF07150D)),
+    ('rose', 'Rose', Color(0xFFF472B6), Color(0xFF1A0B13)),
+    ('mars', 'Mars', Color(0xFFC1442E), Color(0xFF1A0C09)),
+    ('lava', 'Lava', Color(0xFFF97316), Color(0xFF1C0B04)),
+    ('neon', 'Neon', Color(0xFFA3E635), Color(0xFF101806)),
+    ('violet', 'Violet', Color(0xFFA855F7), Color(0xFF11091D)),
+    ('mint', 'Mint', Color(0xFF2DD4BF), Color(0xFF071714)),
+    ('ocean', 'Ocean', Color(0xFF38BDF8), Color(0xFF07131C)),
+    ('dune', 'Dune', Color(0xFFF59E0B), Color(0xFF1A1207)),
+    ('coffee', 'Coffee', Color(0xFFD97706), Color(0xFF17100A)),
+    ('amour', 'Amour', Color(0xFFDC2626), Color(0xFF1A080B)),
+    ('space', 'Space', Color(0xFF818CF8), Color(0xFF0B0B1C)),
+    ('sunset', 'Sunset', Color(0xFFFB923C), Color(0xFF1C0D08)),
+    ('steel', 'Steel', Color(0xFF94A3B8), Color(0xFF101418)),
+    ('apple', 'Apple', Color(0xFF23A55A), Color(0xFFF1F8F3)),
+    ('melissa', 'Melissa', Color(0xFF14B8A6), Color(0xFFEAF8F5)),
   ];
 
   @override
@@ -141,20 +158,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             Divider(height: 1),
-            Padding(padding: EdgeInsets.fromLTRB(16, 16, 16, 12), child: Wrap(spacing: 9, runSpacing: 9, children: [
-              for (final item in _themes)
-                ChoiceChip(
-                  label: Text(item.$2),
-                  avatar: CircleAvatar(radius: 6, backgroundColor: item.$3),
-                  selected: _theme == item.$1,
-                  onSelected: (_) async {
-                    AppHaptics.selection();
-                    await AppPreferences.setTheme(item.$1);
-                    AppTheme.themeNotifier.value = item.$1;
-                    if (mounted) setState(() => _theme = item.$1);
-                  },
-                ),
-            ])),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _themesExpanded ? _themes.length : 6,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 10,
+                      childAspectRatio: 1.42,
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = _themes[index];
+                      final selected = _theme == item.$1;
+
+                      return _ThemePreviewCard(
+                        name: _themeLabel(item.$1),
+                        accent: item.$3,
+                        cardBackground: item.$4,
+                        selected: selected,
+                        onTap: () async {
+                          AppHaptics.selection();
+                          await AppPreferences.setTheme(item.$1);
+                          AppTheme.themeNotifier.value = item.$1;
+
+                          if (mounted) {
+                            setState(() => _theme = item.$1);
+                          }
+                        },
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  SizedBox(
+                    width: double.infinity,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        AppHaptics.selection();
+                        setState(() {
+                          _themesExpanded = !_themesExpanded;
+                        });
+                      },
+                      icon: AnimatedRotation(
+                        turns: _themesExpanded ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        child: const Icon(Icons.keyboard_arrow_down_rounded),
+                      ),
+                      label: Text(
+                        AppStrings.t(
+                          _themesExpanded
+                              ? 'show_less_themes'
+                              : 'show_all_themes',
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 14), child: Text('20 тем из BearCord Web. Выбор сохраняется на устройстве.', style: TextStyle(color: AppTheme.textMuted, fontSize: 12))),
           ]),
           SizedBox(height: 24),
@@ -362,6 +429,225 @@ class _SettingsIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(icon, color: Theme.of(context).colorScheme.primary, size: 20),
+    );
+  }
+}
+
+
+class _ThemePreviewCard extends StatelessWidget {
+  final String name;
+  final Color accent;
+  final Color cardBackground;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ThemePreviewCard({
+    required this.name,
+    required this.accent,
+    required this.cardBackground,
+    required this.selected,
+    required this.onTap,
+  });
+
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = cardBackground.computeLuminance() > 0.5;
+
+    final surface = isLight
+        ? const Color(0xFFFFFFFF)
+        : Color.lerp(cardBackground, Colors.white, 0.09)!;
+
+    final background = cardBackground;
+
+    final muted = isLight
+        ? const Color(0xFF777777)
+        : const Color(0xFFAAAAAA);
+
+    final textColor = isLight
+        ? const Color(0xFF171717)
+        : const Color(0xFFF5F5F5);
+
+    final sidebarColor = isLight
+        ? const Color(0xFFEAEAEA)
+        : Color.lerp(cardBackground, Colors.white, 0.045)!;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      decoration: BoxDecoration(
+        color: cardBackground,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(
+          color: selected ? accent : AppTheme.glassBorder,
+          width: selected ? 2 : 1,
+        ),
+        boxShadow: selected
+            ? [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.17),
+            blurRadius: 13,
+            spreadRadius: 1,
+          ),
+        ]
+            : [],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.65),
+                        width: 1.2,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(9),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: Container(
+                              color: sidebarColor,
+                              padding: const EdgeInsets.all(5),
+                              child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 23,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: accent,
+                                      borderRadius:
+                                      BorderRadius.circular(4),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  ...List.generate(
+                                    3,
+                                        (index) =>
+                                        Container(
+                                          margin: const EdgeInsets.only(
+                                            bottom: 4,
+                                          ),
+                                          height: 4,
+                                          width: index == 1 ? 17 : 25,
+                                          decoration: BoxDecoration(
+                                            color: muted.withValues(
+                                              alpha: 0.6,
+                                            ),
+                                            borderRadius:
+                                            BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 4,
+                            child: Container(
+                              color: background,
+                              padding: const EdgeInsets.all(6),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                crossAxisAlignment:
+                                CrossAxisAlignment.stretch,
+                                children: [
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Container(
+                                      width: 42,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: surface,
+                                        border: Border.all(
+                                          color: accent.withValues(
+                                            alpha: 0.22,
+                                          ),
+                                          width: 0.8,
+                                        ),
+                                        borderRadius:
+                                        BorderRadius.circular(5),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Container(
+                                      width: 36,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: accent,
+                                        border: Border.all(
+                                          color: accent.withValues(
+                                            alpha: 0.55,
+                                          ),
+                                          width: 0.8,
+                                        ),
+                                        borderRadius:
+                                        BorderRadius.circular(5),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                    if (selected)
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 17,
+                        color: accent,
+                      )
+                    else
+                      Container(
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

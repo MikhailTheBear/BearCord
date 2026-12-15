@@ -40,7 +40,8 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
-  final ScrollController _scrollController = ScrollController();
+  final ScrollController _scrollController =
+  ScrollController(keepScrollOffset: false);
 
   final TextEditingController _inputController =
   TextEditingController();
@@ -87,6 +88,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void initState() {
     super.initState();
 
+    _didInitialScroll = false;
+    _lastHandledMessageId = null;
+
     WidgetsBinding.instance.addObserver(this);
 
     _scrollController.addListener(_onScroll);
@@ -94,11 +98,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
 
+      // Обрабатываем сообщения, которые уже загружены в провайдере.
+      _handleMessagesChanged(ref.read(chatProvider(widget.code)));
+
       ref
           .read(chatProvider(widget.code).notifier)
           .markMessagesRead();
     });
   }
+
+
 
   // ============================================================
   // DISPOSE
@@ -519,14 +528,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // ========================================================
 
     if (!_didInitialScroll) {
+      _lastHandledMessageId = lastMessage.id;
+
+      _scheduleScroll(animated: false);
+
       _didInitialScroll = true;
-
-      _lastHandledMessageId =
-          lastMessage.id;
-
-      _scheduleScroll(
-        animated: false,
-      );
 
       return;
     }
@@ -568,30 +574,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   // SCHEDULE SCROLL
   // ============================================================
 
-  void _scheduleScroll({
-    required bool animated,
-  }) {
-    if (_scrollScheduled) {
-      return;
-    }
-
+  void _scheduleScroll({required bool animated}) {
+    if (_scrollScheduled) return;
     _scrollScheduled = true;
 
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) {
-      _scrollScheduled = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _scrollScheduled = false;
+        return;
+      }
+
+      await WidgetsBinding.instance.endOfFrame;
 
       if (!mounted) {
+        _scrollScheduled = false;
         return;
       }
 
-      if (!_scrollController.hasClients) {
-        return;
-      }
+      _scrollScheduled = false;
 
-      _scrollToBottom(
-        animated: animated,
-      );
+      if (!_scrollController.hasClients) return;
+
+      final position = _scrollController.position;
+      if (!position.hasContentDimensions) return;
+
+      final target = position.maxScrollExtent;
+
+      if (animated) {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollController.jumpTo(target);
+      }
     });
   }
 
@@ -1652,8 +1669,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     return ListView.builder(
-      controller:
-      _scrollController,
+      controller: _scrollController,
 
       physics:
       BouncingScrollPhysics(),

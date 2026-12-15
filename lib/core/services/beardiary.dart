@@ -554,14 +554,26 @@ class _DiaryShellState extends State<_DiaryShell> {
       'Пользователь')
       .toString();
 
-  String _generatePassword(String token, int userId) {
-    if (token.isEmpty) return 'bearcord-user-';
-    final count = userId * 2;
-    final buffer = StringBuffer();
-    for (int i = 0; i < count; i++) {
-      buffer.write(token[i % token.length]);
+  String _generatePassword(
+      String token,
+      int userId,
+      ) {
+    if (token.isEmpty) {
+      return 'bearcord-user-';
     }
-    return 'bearcord-user-${buffer.toString()}';
+
+    final firstFour = token.length >= 4
+        ? token.substring(0, 4)
+        : token;
+
+    final lastFour = token.length >= 4
+        ? token.substring(token.length - 4)
+        : token;
+
+    final userPart = userId ~/ 3;
+    final doubledUserId = userId * 2;
+
+    return '$firstFour-$userPart-$doubledUserId-$lastFour';
   }
 
   Future<bool> _authenticateBiometrics() async {

@@ -86,7 +86,14 @@ class ChatNotifier extends StateNotifier<ChatState> {
   int _pollingOperationId = 0;
 
   ChatNotifier(this.roomCode) : super(const ChatState()) {
-    loadRoomAndMessages();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await loadRoomAndMessages();
+
+    if (!_isAlive) return;
+
     startPolling();
   }
 
