@@ -61,17 +61,25 @@ GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Firebase
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  // Firebase — не блокируем запуск, если платформа не сконфигурирована.
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
 
-  FirebaseMessaging.onBackgroundMessage(
-    bearCordFirebaseBackgroundHandler,
-  );
+    FirebaseMessaging.onBackgroundMessage(
+      bearCordFirebaseBackgroundHandler,
+    );
+  } catch (e) {
+    debugPrint('BearCord: Firebase init skipped: $e');
+  }
 
-  // LiveKit
-  await lk.LiveKitClient.initialize();
+  // LiveKit — тоже не должен ронять запуск.
+  try {
+    await lk.LiveKitClient.initialize();
+  } catch (e) {
+    debugPrint('BearCord: LiveKit init skipped: $e');
+  }
 
   // Preferences
   await AppPreferences.initialize();

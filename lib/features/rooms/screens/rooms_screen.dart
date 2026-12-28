@@ -1,27 +1,30 @@
 // lib/features/rooms/screens/rooms_screen.dart
 
+import 'dart:async';
 import 'dart:ui';
-import '../../../core/services/websocket_service.dart';
+
 import 'package:bearcord/features/profile/screens/edit_profile_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'dart:async';
-import '../../../config/app_theme.dart';
+
 import '../../../config/app_localizations.dart';
-import '../../../core/providers/auth_provider.dart';
-import '../../../core/models/room.dart';
-import '../../../core/utils/media_url.dart';
+import '../../../config/app_theme.dart';
 import '../../../core/api/api_client.dart';
+import '../../../core/models/room.dart';
+import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/app_haptics.dart';
+import '../../../core/services/live_activity_service.dart';
+import '../../../core/services/update_service.dart';
+import '../../../core/services/websocket_service.dart';
+import '../../../core/utils/media_url.dart';
+import '../../chat/providers/typing_provider.dart';
+import '../../chat/screens/call_screen.dart';
+import '../../chat/screens/chat_screen.dart';
+import '../../settings/screens/bots_screen.dart';
+import '../../settings/screens/settings_screen.dart';
 import '../providers/rooms_provider.dart';
 import '../widgets/room_item.dart';
 
-import '../../../core/services/live_activity_service.dart';
-import '../../../core/services/update_service.dart';
-import '../../settings/screens/settings_screen.dart';
-import '../../settings/screens/bots_screen.dart';
-import '../../chat/providers/typing_provider.dart';
-import '../../chat/screens/call_screen.dart';
-import '../../../core/services/app_haptics.dart';
 class RoomsScreen extends ConsumerStatefulWidget {
   RoomsScreen({super.key});
 
@@ -30,20 +33,16 @@ class RoomsScreen extends ConsumerStatefulWidget {
 }
 
 class _RoomsScreenState extends ConsumerState<RoomsScreen> {
-  final TextEditingController _roomCodeController =
-  TextEditingController();
-
-  final TextEditingController _dmTargetController =
-  TextEditingController();
-
+  final TextEditingController _roomCodeController = TextEditingController();
+  final TextEditingController _dmTargetController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
+
   String _searchQuery = '';
   String _roomFilter = 'all';
-
+  String? _activeRoomCode;
 
   final WebSocketService _webSocketService = WebSocketService.instance;
   String? _shownIncomingCallId;
-
 
   @override
   void initState() {
@@ -60,11 +59,8 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
       if (!mounted) return;
 
       final notifier = ref.read(roomsProvider.notifier);
-
-      // Первичная загрузка комнат.
       notifier.loadRooms();
 
-      // WebSocket.
       final user = ref.read(authProvider).user;
 
       if (user != null) {
@@ -75,9 +71,6 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
 
             switch (event['type']) {
               case 'rooms_changed':
-                print('🔄 WebSocket: комнаты изменились');
-
-                // Не показываем fullscreen loading при realtime-обновлении.
                 notifier.loadRooms(showLoading: false);
                 break;
               case 'typing':
@@ -85,54 +78,77 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 break;
               case 'call_signal':
                 if (event['action'] == 'ring' &&
-                    user != null &&
                     '${event['to_user_id']}' == '${user.id}') {
                   final callId = event['call_id']?.toString() ?? '';
-                  if (callId.isNotEmpty && DirectCallScreen.activeCallId == callId) {
+
+                  if (callId.isNotEmpty &&
+                      DirectCallScreen.activeCallId == callId) {
                     break;
-                  } else if (callId.isNotEmpty && DirectCallScreen.activeCallId != null) {
+                  } else if (callId.isNotEmpty &&
+                      DirectCallScreen.activeCallId != null) {
                     _webSocketService.sendCallSignal(
                       toUserId: int.tryParse('${event['from_user_id']}') ?? 0,
                       action: 'busy',
                       callId: callId,
-                      media: event['media']?.toString() == 'video' ? 'video' : 'audio',
+                      media: event['media']?.toString() == 'video'
+                          ? 'video'
+                          : 'audio',
                     );
-                  } else if (callId.isNotEmpty && _shownIncomingCallId != callId) {
+                  } else if (callId.isNotEmpty &&
+                      _shownIncomingCallId != callId) {
                     _shownIncomingCallId = callId;
-                    final callerId = int.tryParse('${event['from_user_id']}') ?? 0;
-                    String? callerAvatar = MediaUrl.resolve(event['from_avatar']?.toString());
+
+                    final callerId =
+                        int.tryParse('${event['from_user_id']}') ?? 0;
+                    String? callerAvatar = MediaUrl.resolve(
+                      event['from_avatar']?.toString(),
+                    );
+
                     if (callerAvatar == null && callerId > 0) {
                       for (final room in ref.read(roomsProvider).rooms) {
                         if (room.participant?.id == callerId &&
-                            room.participant?.avatar?.trim().isNotEmpty == true) {
-                          callerAvatar = MediaUrl.resolve(room.participant!.avatar);
+                            room.participant?.avatar?.trim().isNotEmpty ==
+                                true) {
+                          callerAvatar =
+                              MediaUrl.resolve(room.participant!.avatar);
                           break;
                         }
                         for (final participant in room.participants) {
                           if (participant.id == callerId &&
-                              participant.avatar?.trim().isNotEmpty == true) {
-                            callerAvatar = MediaUrl.resolve(participant.avatar);
+                              participant.avatar?.trim().isNotEmpty ==
+                                  true) {
+                            callerAvatar =
+                                MediaUrl.resolve(participant.avatar);
                             break;
                           }
                         }
                         if (callerAvatar != null) break;
                       }
                     }
+
                     Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute(
                         fullscreenDialog: true,
                         builder: (_) => DirectCallScreen(
                           currentUserId: user.id,
-                          peerId: int.tryParse('${event['from_user_id']}') ?? 0,
-                          peerName: event['from_nick']?.toString() ?? 'Пользователь',
+                          peerId:
+                          int.tryParse('${event['from_user_id']}') ??
+                              0,
+                          peerName:
+                          event['from_nick']?.toString() ??
+                              'Пользователь',
                           peerAvatar: callerAvatar,
                           callId: callId,
-                          media: event['media']?.toString() == 'video' ? 'video' : 'audio',
+                          media: event['media']?.toString() == 'video'
+                              ? 'video'
+                              : 'audio',
                           incoming: true,
                         ),
                       ),
                     ).whenComplete(() {
-                      if (_shownIncomingCallId == callId) _shownIncomingCallId = null;
+                      if (_shownIncomingCallId == callId) {
+                        _shownIncomingCallId = null;
+                      }
                     });
                   }
                 }
@@ -144,14 +160,11 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 backgroundColor: AppTheme.error,
-                duration: Duration(seconds: 15),
+                duration: const Duration(seconds: 15),
                 content: Row(
                   children: [
-                    Icon(
-                      Icons.wifi_off_rounded,
-                      color: Colors.white,
-                    ),
-                    SizedBox(width: 12),
+                    const Icon(Icons.wifi_off_rounded, color: Colors.white),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(AppStrings.t('connection_lost')),
                     ),
@@ -160,37 +173,28 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
               ),
             );
           },
-
           onConnectionRestored: () {
-          if (!context.mounted) return;
+            if (!context.mounted) return;
 
-          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+            ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: Colors.green,
-              duration: Duration(seconds: 3),
-              content: Row(
-                children: [
-                  Icon(
-                    Icons.wifi_rounded,
-                    color: Colors.white,
-                  ),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Соединение с BearCord восстановлено',
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                backgroundColor: Colors.green,
+                duration: Duration(seconds: 3),
+                content: Row(
+                  children: [
+                    Icon(Icons.wifi_rounded, color: Colors.white),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text('Соединение с BearCord восстановлено'),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
-        },
-
+            );
+          },
         );
-      } else {
-        print('⚠️ WebSocket: пользователь не найден');
       }
 
       UpdateService.checkForUpdate(context);
@@ -208,45 +212,20 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     super.dispose();
   }
 
+  bool _isWide(BuildContext context) =>
+      MediaQuery.of(context).size.width >= 900;
 
-
-  Future<void> _testLiveActivity() async {
-    final supported = await LiveActivityService.isSupported();
-
-    if (!supported) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Live Activities недоступны'),
-        ),
-      );
-      return;
+  void _openRoom(String code) {
+    if (_isWide(context)) {
+      setState(() => _activeRoomCode = code);
+    } else {
+      Navigator.pushNamed(context, '/chat', arguments: code);
     }
-
-    final id = await LiveActivityService.start(
-      chatID: 'test_chat',
-      chatName: 'Тестовый чат',
-      senderName: 'Михаил',
-      message: '🔥 Тестовая Live Activity',
-    );
-
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          id != null
-              ? '🏝️ Live Activity запущена!'
-              : '❌ Не удалось запустить',
-        ),
-      ),
-    );
   }
 
-// ============================================================
-// PROFILE
-// ============================================================
+  // ============================================================
+  // PROFILE
+  // ============================================================
 
   void _showProfileMenu() {
     AppHaptics.light();
@@ -263,14 +242,11 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
         return _GlassBottomSheet(
           child: SafeArea(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-// Handle
-
-
-                  SizedBox(height: 24),
+                  const SizedBox(height: 24),
 
                   CircleAvatar(
                     radius: 38,
@@ -293,7 +269,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                         : null,
                   ),
 
-                  SizedBox(height: 12),
+                  const SizedBox(height: 12),
 
                   Text(
                     user.displayName,
@@ -305,7 +281,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                     ),
                   ),
 
-                  SizedBox(height: 3),
+                  const SizedBox(height: 3),
 
                   Text(
                     '@${user.login}',
@@ -316,66 +292,78 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                     ),
                   ),
 
-                  SizedBox(height: 22),
+                  const SizedBox(height: 22),
 
                   _GlassContainer(
                     borderRadius: 18,
                     padding: EdgeInsets.zero,
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  _GlassMenuButton(
-                    icon: Icons.person_outline_rounded,
-                    title: AppStrings.t('edit_profile'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => EditProfileScreen(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _GlassMenuButton(
+                          icon: Icons.person_outline_rounded,
+                          title: AppStrings.t('edit_profile'),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => EditProfileScreen(),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
 
-                  Divider(height: 1, indent: 64, color: AppTheme.divider),
-
-                  _GlassMenuButton(
-                    icon: Icons.settings_rounded,
-                    title: AppStrings.t('settings'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => SettingsScreen(),
+                        Divider(
+                          height: 1,
+                          indent: 64,
+                          color: AppTheme.divider,
                         ),
-                      );
-                    },
-                  ),
 
-                  Divider(height: 1, indent: 64, color: AppTheme.divider),
+                        _GlassMenuButton(
+                          icon: Icons.settings_rounded,
+                          title: AppStrings.t('settings'),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => SettingsScreen(),
+                              ),
+                            );
+                          },
+                        ),
 
-                  _GlassMenuButton(
-                    icon: Icons.logout_rounded,
-                    title: AppStrings.t('logout'),
-                    color: AppTheme.error,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _showLogoutDialog();
-                    },
-                  ),
+                        Divider(
+                          height: 1,
+                          indent: 64,
+                          color: AppTheme.divider,
+                        ),
 
-                  Divider(height: 1, indent: 64, color: AppTheme.divider),
+                        _GlassMenuButton(
+                          icon: Icons.logout_rounded,
+                          title: AppStrings.t('logout'),
+                          color: AppTheme.error,
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _showLogoutDialog();
+                          },
+                        ),
 
-                  _GlassMenuButton(
-                    icon: Icons.close_rounded,
-                    title: AppStrings.t('cancel'),
-                    color: AppTheme.textSecondary,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                    },
-                  ),
-                    ]),
+                        Divider(
+                          height: 1,
+                          indent: 64,
+                          color: AppTheme.divider,
+                        ),
+
+                        _GlassMenuButton(
+                          icon: Icons.close_rounded,
+                          title: AppStrings.t('cancel'),
+                          color: AppTheme.textSecondary,
+                          onTap: () => Navigator.pop(sheetContext),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -386,9 +374,9 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// LOGOUT
-// ============================================================
+  // ============================================================
+  // LOGOUT
+  // ============================================================
 
   void _showLogoutDialog() {
     showDialog<void>(
@@ -399,18 +387,15 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
           icon: Icons.logout_rounded,
           iconColor: AppTheme.error,
           title: AppStrings.t('logout_confirm'),
-          message:
-          AppStrings.t('logout_message'),
+          message: AppStrings.t('logout_message'),
           actions: [
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('cancel'),
-                onTap: () {
-                  Navigator.pop(dialogContext);
-                },
+                onTap: () => Navigator.pop(dialogContext),
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('logout'),
@@ -419,16 +404,11 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 onTap: () async {
                   Navigator.pop(dialogContext);
 
-                  await ref
-                      .read(authProvider.notifier)
-                      .logout();
+                  await ref.read(authProvider.notifier).logout();
 
                   if (!mounted) return;
 
-                  Navigator.pushReplacementNamed(
-                    context,
-                    '/login',
-                  );
+                  Navigator.pushReplacementNamed(context, '/login');
                 },
               ),
             ),
@@ -438,9 +418,9 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// CREATE ROOM
-// ============================================================
+  // ============================================================
+  // CREATE / JOIN / DM
+  // ============================================================
 
   void _showCreateRoomDialog() {
     _roomCodeController.clear();
@@ -464,20 +444,17 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('cancel'),
-                onTap: () {
-                  Navigator.pop(dialogContext);
-                },
+                onTap: () => Navigator.pop(dialogContext),
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('create'),
                 color: AppTheme.primary,
                 filled: true,
                 onTap: () async {
-                  final code =
-                  _roomCodeController.text.trim();
+                  final code = _roomCodeController.text.trim();
 
                   final roomCode = code.isEmpty
                       ? DateTime.now()
@@ -504,10 +481,6 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// JOIN ROOM
-// ============================================================
-
   void _showJoinRoomDialog() {
     _roomCodeController.clear();
 
@@ -518,8 +491,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
         return _GlassDialog(
           icon: Icons.login_rounded,
           title: AppStrings.t('join_room'),
-          message:
-          'Введите код комнаты, чтобы присоединиться.',
+          message: 'Введите код комнаты, чтобы присоединиться.',
           content: _GlassTextField(
             controller: _roomCodeController,
             label: 'Код комнаты',
@@ -530,28 +502,21 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('cancel'),
-                onTap: () {
-                  Navigator.pop(dialogContext);
-                },
+                onTap: () => Navigator.pop(dialogContext),
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('join'),
                 color: AppTheme.primary,
                 filled: true,
                 onTap: () async {
-                  final code =
-                  _roomCodeController.text.trim();
+                  final code = _roomCodeController.text.trim();
 
-                  if (code.isEmpty) {
-                    return;
-                  }
+                  if (code.isEmpty) return;
 
-                  await ref
-                      .read(roomsProvider.notifier)
-                      .joinRoom(code);
+                  await ref.read(roomsProvider.notifier).joinRoom(code);
 
                   _roomCodeController.clear();
 
@@ -566,10 +531,6 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
       },
     );
   }
-
-// ============================================================
-// CREATE DM
-// ============================================================
 
   void _showCreateDMDialog() {
     _dmTargetController.clear();
@@ -593,24 +554,19 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('cancel'),
-                onTap: () {
-                  Navigator.pop(dialogContext);
-                },
+                onTap: () => Navigator.pop(dialogContext),
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _DialogButton(
                 title: AppStrings.t('write'),
                 color: AppTheme.primary,
                 filled: true,
                 onTap: () async {
-                  final target =
-                  _dmTargetController.text.trim();
+                  final target = _dmTargetController.text.trim();
 
-                  if (target.isEmpty) {
-                    return;
-                  }
+                  if (target.isEmpty) return;
 
                   try {
                     final userId = await ref
@@ -620,8 +576,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                     if (userId == null) {
                       if (!mounted) return;
 
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(
+                      ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
                             'Пользователь "$target" не найден',
@@ -629,7 +584,6 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                           backgroundColor: AppTheme.error,
                         ),
                       );
-
                       return;
                     }
 
@@ -641,12 +595,13 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                       if (!mounted) return;
 
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Не удалось создать личный чат'),
+                        const SnackBar(
+                          content: Text(
+                            'Не удалось создать личный чат',
+                          ),
                           backgroundColor: AppTheme.error,
                         ),
                       );
-
                       return;
                     }
 
@@ -656,20 +611,13 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
 
                     Navigator.pop(dialogContext);
 
-                    Navigator.pushNamed(
-                      context,
-                      '/chat',
-                      arguments: roomCode,
-                    );
+                    _openRoom(roomCode);
                   } catch (e) {
                     if (!mounted) return;
 
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(
+                    ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(
-                          'Ошибка: $e',
-                        ),
+                        content: Text('Ошибка: $e'),
                         backgroundColor: AppTheme.error,
                       ),
                     );
@@ -683,15 +631,54 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// BUILD
-// ============================================================
+  // ============================================================
+  // BUILD (адаптив)
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
     final roomsState = ref.watch(roomsProvider);
 
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+
+        if (!isWide) {
+          return _buildPhoneScaffold(authState, roomsState);
+        }
+
+        final sidebarWidth =
+        constraints.maxWidth < 1200 ? 340.0 : 380.0;
+
+        return Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          body: Row(
+            children: [
+              SizedBox(
+                width: sidebarWidth,
+                child: _buildSidebar(authState, roomsState),
+              ),
+              Container(
+                width: 0.7,
+                color: AppTheme.glassBorderStrong,
+              ),
+              Expanded(child: _buildRightPane()),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ============================================================
+  // PHONE SCAFFOLD
+  // ============================================================
+
+  Widget _buildPhoneScaffold(
+      AuthState authState,
+      RoomsState roomsState,
+      ) {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       extendBody: true,
@@ -703,9 +690,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
           SafeArea(
             bottom: false,
             child: roomsState.isLoading
-                ? Center(
-              child: _LoadingIndicator(),
-            )
+                ? Center(child: _LoadingIndicator())
                 : roomsState.error != null
                 ? _buildErrorState(roomsState.error!)
                 : roomsState.rooms.isEmpty
@@ -720,13 +705,171 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// APP BAR
-// ============================================================
+  // ============================================================
+  // SIDEBAR (широкий экран)
+  // ============================================================
 
-  PreferredSizeWidget _buildAppBar(
+  Widget _buildSidebar(
       AuthState authState,
+      RoomsState roomsState,
       ) {
+    return Container(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Column(
+        children: [
+          SafeArea(
+            bottom: false,
+            child: _buildSidebarHeader(authState),
+          ),
+          Expanded(
+            child: Stack(
+              children: [
+                _AmbientBackground(),
+                SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: roomsState.isLoading
+                      ? Center(child: _LoadingIndicator())
+                      : roomsState.error != null
+                      ? _buildErrorState(roomsState.error!)
+                      : roomsState.rooms.isEmpty
+                      ? _buildEmptyState()
+                      : _buildRoomsList(roomsState),
+                ),
+              ],
+            ),
+          ),
+          _buildBottomBar(
+            showButtons: roomsState.rooms.isNotEmpty,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebarHeader(AuthState authState) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: AppTheme.primary,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.primary.withValues(alpha: 0.65),
+                  blurRadius: 12,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 9),
+          Text(
+            'BearCord',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.6,
+            ),
+          ),
+          const Spacer(),
+          if (authState.user != null)
+            GestureDetector(
+              onTap: _showProfileMenu,
+              child: _GlassAvatar(user: authState.user!),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // RIGHT PANE (широкий экран)
+  // ============================================================
+
+  Widget _buildRightPane() {
+    if (_activeRoomCode == null) {
+      return _buildWelcomePlaceholder();
+    }
+
+    return ChatScreen(
+      key: ValueKey(_activeRoomCode),
+      code: _activeRoomCode!,
+    );
+  }
+
+  Widget _buildWelcomePlaceholder() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _AmbientBackground(),
+        Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  child: Icon(
+                    Icons.pets_rounded,
+                    color: AppTheme.primary,
+                    size: 48,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Добро пожаловать в BearCord',
+                style: TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Выберите чат слева или создайте новую комнату,\nчтобы начать общение.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 14,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: const [
+                  _KeyHint(label: 'Ctrl/⌘ + K', text: 'поиск'),
+                  _KeyHint(label: 'Enter', text: 'отправить'),
+                  _KeyHint(label: 'Shift + Enter', text: 'новая строка'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // APP BAR (phone)
+  // ============================================================
+
+  PreferredSizeWidget _buildAppBar(AuthState authState) {
     return AppBar(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -757,7 +900,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                   ],
                 ),
               ),
-              SizedBox(width: 9),
+              const SizedBox(width: 9),
               Text(
                 'BearCord',
                 style: TextStyle(
@@ -769,7 +912,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
               ),
             ],
           ),
-          SizedBox(height: 2),
+          const SizedBox(height: 2),
           Text(
             AppStrings.t('your_chats'),
             style: TextStyle(
@@ -783,7 +926,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
       actions: [
         if (authState.user != null)
           Padding(
-            padding: EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.only(right: 16),
             child: GestureDetector(
               onTap: _showProfileMenu,
               child: _GlassAvatar(user: authState.user!),
@@ -793,31 +936,33 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// ROOMS
-// ============================================================
+  // ============================================================
+  // ROOMS LIST
+  // ============================================================
 
-  Widget _buildRoomsList(
-      RoomsState roomsState,
-      ) {
+  Widget _buildRoomsList(RoomsState roomsState) {
     final List<Room> allRooms = roomsState.rooms;
-    
+
     final filteredRooms = allRooms.where((room) {
       final isBot = room.isBotRoom || room.participant?.isBot == true;
+
       if (_roomFilter == 'bots' && !isBot) return false;
       if (_roomFilter == 'saved' && !room.isSaved) return false;
       if (_roomFilter == 'groups' && !room.isGroup) return false;
       if (_roomFilter == 'personal' && (!room.isDm || isBot)) return false;
+
       if (_searchQuery.isEmpty) return true;
+
       return room.displayName.toLowerCase().contains(_searchQuery) ||
           room.code.toLowerCase().contains(_searchQuery) ||
-          (room.participant?.login.toLowerCase().contains(_searchQuery) ?? false);
+          (room.participant?.login.toLowerCase().contains(_searchQuery) ??
+              false);
     }).toList(growable: false);
 
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 14),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
           child: Container(
             height: 46,
             decoration: BoxDecoration(
@@ -828,26 +973,29 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             child: TextField(
               controller: _searchController,
               textInputAction: TextInputAction.search,
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontSize: 15),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurface,
+                fontSize: 15,
+              ),
               decoration: InputDecoration(
                 hintText: AppStrings.t('search_chats'),
-                prefixIcon: Icon(Icons.search_rounded, size: 21),
+                prefixIcon: const Icon(Icons.search_rounded, size: 21),
                 suffixIcon: _searchQuery.isEmpty
                     ? null
                     : IconButton(
-                        tooltip: AppStrings.t('clear_search'),
-                        onPressed: _searchController.clear,
-                        icon: Icon(Icons.close_rounded, size: 18),
-                      ),
+                  tooltip: AppStrings.t('clear_search'),
+                  onPressed: _searchController.clear,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
                 border: InputBorder.none,
-                contentPadding: EdgeInsets.symmetric(vertical: 12),
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
               ),
             ),
           ),
         ),
         if (_roomFilter == 'all' && _searchQuery.isEmpty)
           Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Material(
               color: AppTheme.primary.withValues(alpha: .08),
               borderRadius: BorderRadius.circular(18),
@@ -855,66 +1003,142 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 borderRadius: BorderRadius.circular(18),
                 onTap: () async {
                   AppHaptics.selection();
-                  final saved = allRooms.where((room) => room.isSaved).toList(growable: false);
+
+                  final saved = allRooms
+                      .where((room) => room.isSaved)
+                      .toList(growable: false);
                   final existing = saved.isEmpty ? null : saved.first;
+
                   if (existing != null) {
                     if (!mounted) return;
-                    Navigator.pushNamed(context, '/chat', arguments: existing.code);
+                    _openRoom(existing.code);
                     return;
                   }
+
                   try {
                     final api = ApiClient();
                     late final String code;
-                    try { code = await api.createSavedRoom(); } finally { api.dispose(); }
-                    await ref.read(roomsProvider.notifier).loadRooms(showLoading: false);
-                    if (mounted) Navigator.pushNamed(context, '/chat', arguments: code);
+                    try {
+                      code = await api.createSavedRoom();
+                    } finally {
+                      api.dispose();
+                    }
+                    await ref
+                        .read(roomsProvider.notifier)
+                        .loadRooms(showLoading: false);
+
+                    if (mounted) _openRoom(code);
                   } catch (e) {
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось открыть Сохранённое: $e')));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Не удалось открыть Сохранённое: $e',
+                          ),
+                        ),
+                      );
+                    }
                   }
                 },
                 child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(children: [
-                    Container(width: 42, height: 42, decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: .16), borderRadius: BorderRadius.circular(14)), child: Icon(Icons.bookmark_rounded, color: AppTheme.primary)),
-                    SizedBox(width: 12),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(AppStrings.t('saved'), style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.w800)), SizedBox(height: 2), Text(AppStrings.t('saved_note'), style: TextStyle(color: AppTheme.textSecondary, fontSize: 11))])),
-                    Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-                  ]),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withValues(alpha: .16),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          Icons.bookmark_rounded,
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              AppStrings.t('saved'),
+                              style: TextStyle(
+                                color: AppTheme.textPrimary,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              AppStrings.t('saved_note'),
+                              style: TextStyle(
+                                color: AppTheme.textSecondary,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: AppTheme.textMuted,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              _roomFilterChip(label: AppStrings.t('all'), value: 'all'),
-              SizedBox(width: 8),
-              _roomFilterChip(label: AppStrings.t('personal'), value: 'personal'),
-              SizedBox(width: 8),
-              _roomFilterChip(label: AppStrings.t('groups'), value: 'groups'),
-              SizedBox(width: 8),
-              _roomFilterChip(label: AppStrings.t('bots'), value: 'bots'),
-              SizedBox(width: 8),
-              _roomFilterChip(label: AppStrings.t('saved'), value: 'saved'),
-            ]),
+            child: Row(
+              children: [
+                _roomFilterChip(label: AppStrings.t('all'), value: 'all'),
+                const SizedBox(width: 8),
+                _roomFilterChip(
+                  label: AppStrings.t('personal'),
+                  value: 'personal',
+                ),
+                const SizedBox(width: 8),
+                _roomFilterChip(
+                  label: AppStrings.t('groups'),
+                  value: 'groups',
+                ),
+                const SizedBox(width: 8),
+                _roomFilterChip(label: AppStrings.t('bots'), value: 'bots'),
+                const SizedBox(width: 8),
+                _roomFilterChip(label: AppStrings.t('saved'), value: 'saved'),
+              ],
+            ),
           ),
         ),
         if (_searchQuery.isEmpty)
           Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Row(
               children: [
                 Text(
-                  _roomFilter == 'bots' ? AppStrings.t('bots') : _roomFilter == 'saved' ? AppStrings.t('saved') : _roomFilter == 'groups' ? AppStrings.t('groups') : _roomFilter == 'personal' ? AppStrings.t('personal') : AppStrings.t('all_chats'),
+                  _roomFilter == 'bots'
+                      ? AppStrings.t('bots')
+                      : _roomFilter == 'saved'
+                      ? AppStrings.t('saved')
+                      : _roomFilter == 'groups'
+                      ? AppStrings.t('groups')
+                      : _roomFilter == 'personal'
+                      ? AppStrings.t('personal')
+                      : AppStrings.t('all_chats'),
                   style: TextStyle(
                     color: AppTheme.textPrimary,
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                Spacer(),
+                const Spacer(),
                 Text(
                   '${filteredRooms.length}',
                   style: TextStyle(
@@ -929,82 +1153,106 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
         Expanded(
           child: filteredRooms.isEmpty
               ? Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _searchQuery.isEmpty
-                              ? Icons.forum_outlined
-                              : Icons.search_off_rounded,
-                          size: 42,
-                          color: AppTheme.textMuted,
-                        ),
-                        SizedBox(height: 12),
-                        Text(
-                          _searchQuery.isEmpty
-                              ? AppStrings.t('no_chats')
-                              : AppStrings.t('not_found'),
-                          style: TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _searchQuery.isEmpty
+                        ? Icons.forum_outlined
+                        : Icons.search_off_rounded,
+                    size: 42,
+                    color: AppTheme.textMuted,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _searchQuery.isEmpty
+                        ? AppStrings.t('no_chats')
+                        : AppStrings.t('not_found'),
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                )
+                ],
+              ),
+            ),
+          )
               : ListView.separated(
-                  physics: BouncingScrollPhysics(),
-                  padding: EdgeInsets.only(bottom: 120),
-                  itemCount: filteredRooms.length,
-                  separatorBuilder: (_, __) => Padding(
-                    padding: EdgeInsets.only(left: 84),
-                    child: Container(
-                      height: 0.6,
-                      color: AppTheme.divider,
-                    ),
-                  ),
-                  itemBuilder: (context, index) {
-                    final room = filteredRooms[index];
-                    return RoomItem(
-                      key: ValueKey(room.code),
-                      room: room,
-                      onTap: () {
-                        Navigator.pushNamed(context, '/chat', arguments: room.code);
-                      },
-                      onAction: (action) async {
-                        if (action == 'open') {
-                          Navigator.pushNamed(context, '/chat', arguments: room.code);
-                        } else if (action == 'bot_manage') {
-                          await Navigator.push(context, MaterialPageRoute(builder: (_) => BotsScreen()));
-                          if (mounted) await ref.read(roomsProvider.notifier).loadRooms(showLoading: false);
-                        } else if (action == 'hide' || action == 'leave') {
-                          try {
-                            final api = ApiClient();
-                            try {
-                              if (action == 'leave') { await api.leaveRoom(room.code); }
-                              else { await api.deleteRoom(room.code); }
-                            } finally { api.dispose(); }
-                            await ref.read(roomsProvider.notifier).loadRooms(showLoading: false);
-                            AppHaptics.success();
-                          } catch (e) {
-                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось выполнить действие: $e')));
-                          }
-                        }
-                      },
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 120),
+            itemCount: filteredRooms.length,
+            separatorBuilder: (_, __) => Padding(
+              padding: const EdgeInsets.only(left: 84),
+              child: Container(
+                height: 0.6,
+                color: AppTheme.divider,
+              ),
+            ),
+            itemBuilder: (context, index) {
+              final room = filteredRooms[index];
+
+              return RoomItem(
+                key: ValueKey(room.code),
+                room: room,
+                onTap: () => _openRoom(room.code),
+                onAction: (action) async {
+                  if (action == 'open') {
+                    _openRoom(room.code);
+                  } else if (action == 'bot_manage') {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => BotsScreen(),
+                      ),
                     );
-                  },
-                ),
+                    if (mounted) {
+                      await ref
+                          .read(roomsProvider.notifier)
+                          .loadRooms(showLoading: false);
+                    }
+                  } else if (action == 'hide' || action == 'leave') {
+                    try {
+                      final api = ApiClient();
+                      try {
+                        if (action == 'leave') {
+                          await api.leaveRoom(room.code);
+                        } else {
+                          await api.deleteRoom(room.code);
+                        }
+                      } finally {
+                        api.dispose();
+                      }
+                      await ref
+                          .read(roomsProvider.notifier)
+                          .loadRooms(showLoading: false);
+                      AppHaptics.success();
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Не удалось выполнить действие: $e',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  }
+                },
+              );
+            },
+          ),
         ),
       ],
     );
   }
 
-// ============================================================
-// EMPTY
-// ============================================================
+  // ============================================================
+  // EMPTY / ERROR / CHIPS
+  // ============================================================
 
   Widget _buildEmptyState() {
     return LayoutBuilder(
@@ -1020,23 +1268,17 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight:
-              constraints.maxHeight - 160,
+              minHeight: constraints.maxHeight - 160,
             ),
             child: Center(
               child: Column(
-                mainAxisAlignment:
-                MainAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   _HeroIcon(
                     icon: Icons.forum_rounded,
                     size: compact ? 78 : 94,
                   ),
-
-                  SizedBox(
-                    height: compact ? 18 : 24,
-                  ),
-
+                  SizedBox(height: compact ? 18 : 24),
                   Text(
                     'Готовы к новому чату?',
                     textAlign: TextAlign.center,
@@ -1047,9 +1289,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                       letterSpacing: -0.6,
                     ),
                   ),
-
-                  SizedBox(height: 8),
-
+                  const SizedBox(height: 8),
                   Text(
                     'Создай пространство для друзей\n'
                         'или начни личный диалог.',
@@ -1060,9 +1300,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                       height: 1.5,
                     ),
                   ),
-
-                  SizedBox(height: 28),
-
+                  const SizedBox(height: 28),
                   _buildResponsiveActions(),
                 ],
               ),
@@ -1073,16 +1311,10 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// ERROR
-// ============================================================
-
-  Widget _buildErrorState(
-      String error,
-      ) {
+  Widget _buildErrorState(String error) {
     return Center(
       child: SingleChildScrollView(
-        padding: EdgeInsets.all(28),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1091,9 +1323,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
               size: 78,
               color: AppTheme.error,
             ),
-
-            SizedBox(height: 20),
-
+            const SizedBox(height: 20),
             Text(
               'Не удалось загрузить чаты',
               textAlign: TextAlign.center,
@@ -1103,9 +1333,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 fontWeight: FontWeight.w700,
               ),
             ),
-
-            SizedBox(height: 8),
-
+            const SizedBox(height: 8),
             Text(
               error,
               textAlign: TextAlign.center,
@@ -1115,18 +1343,12 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 height: 1.4,
               ),
             ),
-
-            SizedBox(height: 22),
-
+            const SizedBox(height: 22),
             _DialogButton(
               title: AppStrings.t('retry'),
               color: AppTheme.primary,
               filled: true,
-              onTap: () {
-                ref
-                    .read(roomsProvider.notifier)
-                    .loadRooms();
-              },
+              onTap: () => ref.read(roomsProvider.notifier).loadRooms(),
             ),
           ],
         ),
@@ -1134,31 +1356,53 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-  Widget _roomFilterChip({required String label, required String value}) {
+  Widget _roomFilterChip({
+    required String label,
+    required String value,
+  }) {
     final active = _roomFilter == value;
+
     return Material(
-      color: active ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.surface,
+      color: active
+          ? Theme.of(context).colorScheme.primary
+          : Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(30),
       child: InkWell(
         borderRadius: BorderRadius.circular(30),
-        onTap: () { AppHaptics.selection(); setState(() => _roomFilter = value); },
+        onTap: () {
+          AppHaptics.selection();
+          setState(() => _roomFilter = value);
+        },
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 15, vertical: 9),
-          child: Text(label, style: TextStyle(color: active ? Theme.of(context).colorScheme.onPrimary : Theme.of(context).colorScheme.onSurface.withValues(alpha: .72), fontSize: 12, fontWeight: FontWeight.w800)),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 15,
+            vertical: 9,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active
+                  ? Theme.of(context).colorScheme.onPrimary
+                  : Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: .72),
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
         ),
       ),
     );
   }
 
-// ============================================================
-// BOTTOM BAR
-// ============================================================
+  // ============================================================
+  // BOTTOM BAR
+  // ============================================================
 
-  Widget _buildBottomBar({
-    required bool showButtons,
-  }) {
+  Widget _buildBottomBar({required bool showButtons}) {
     return SafeArea(
-      minimum: EdgeInsets.fromLTRB(14, 0, 14, 14),
+      minimum: const EdgeInsets.fromLTRB(14, 0, 14, 14),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(28),
@@ -1166,13 +1410,13 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.45),
               blurRadius: 30,
-              offset: Offset(0, 12),
+              offset: const Offset(0, 12),
             ),
           ],
         ),
         child: _GlassContainer(
           borderRadius: 28,
-          padding: EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
           child: Row(
             children: [
               Expanded(
@@ -1203,9 +1447,9 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
     );
   }
 
-// ============================================================
-// RESPONSIVE ACTIONS
-// ============================================================
+  // ============================================================
+  // RESPONSIVE ACTIONS
+  // ============================================================
 
   Widget _buildResponsiveActions() {
     return LayoutBuilder(
@@ -1218,13 +1462,13 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 title: AppStrings.t('create_room'),
                 onTap: _showCreateRoomDialog,
               ),
-              SizedBox(height: 10),
+              const SizedBox(height: 10),
               _LargeAction(
                 icon: Icons.login_rounded,
                 title: AppStrings.t('join_room'),
                 onTap: _showJoinRoomDialog,
               ),
-              SizedBox(height: 10),
+              const SizedBox(height: 10),
               _LargeAction(
                 icon: Icons.chat_bubble_outline_rounded,
                 title: 'Написать сообщение',
@@ -1243,7 +1487,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 onTap: _showCreateRoomDialog,
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _LargeAction(
                 icon: Icons.login_rounded,
@@ -1251,7 +1495,7 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                 onTap: _showJoinRoomDialog,
               ),
             ),
-            SizedBox(width: 10),
+            const SizedBox(width: 10),
             Expanded(
               child: _LargeAction(
                 icon: Icons.chat_bubble_outline_rounded,
@@ -1264,8 +1508,58 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
       },
     );
   }
-
 }
+
+// ============================================================
+// KEY HINT
+// ============================================================
+
+class _KeyHint extends StatelessWidget {
+  final String label;
+  final String text;
+
+  const _KeyHint({required this.label, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.10),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          text,
+          style: TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 11,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ============================================================
+// BACKGROUND / ORBS
+// ============================================================
+
 class _AmbientBackground extends StatelessWidget {
   _AmbientBackground();
 
@@ -1308,10 +1602,7 @@ class _GlowOrb extends StatelessWidget {
   final double size;
   final Color color;
 
-  _GlowOrb({
-    required this.size,
-    required this.color,
-  });
+  _GlowOrb({required this.size, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -1359,10 +1650,7 @@ class _HeroIcon extends StatelessWidget {
   final IconData icon;
   final double size;
 
-  _HeroIcon({
-    required this.icon,
-    this.size = 90,
-  });
+  _HeroIcon({required this.icon, this.size = 90});
 
   @override
   Widget build(BuildContext context) {
@@ -1397,10 +1685,9 @@ class _HeroIcon extends StatelessWidget {
   }
 }
 
-// ================================================================
+// ============================================================
 // GLASS CONTAINER
-
-// ================================================================
+// ============================================================
 
 class _GlassContainer extends StatelessWidget {
   final Widget child;
@@ -1416,14 +1703,9 @@ class _GlassContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.circular(
-        borderRadius,
-      ),
+      borderRadius: BorderRadius.circular(borderRadius),
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: 22,
-          sigmaY: 22,
-        ),
+        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
         child: Container(
           padding: padding,
           decoration: BoxDecoration(
@@ -1431,8 +1713,20 @@ class _GlassContainer extends StatelessWidget {
             borderRadius: BorderRadius.circular(borderRadius),
             border: Border.all(color: AppTheme.glassBorderStrong),
             boxShadow: AppTheme.isLight
-                ? [BoxShadow(color: Color(0x10000000), blurRadius: 16, offset: Offset(0, 5))]
-                : [BoxShadow(color: Colors.black.withValues(alpha: .18), blurRadius: 25, offset: Offset(0, 10))],
+                ? const [
+              BoxShadow(
+                color: Color(0x10000000),
+                blurRadius: 16,
+                offset: Offset(0, 5),
+              )
+            ]
+                : [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: .18),
+                blurRadius: 25,
+                offset: const Offset(0, 10),
+              )
+            ],
           ),
           child: child,
         ),
@@ -1441,82 +1735,26 @@ class _GlassContainer extends StatelessWidget {
   }
 }
 
-// ================================================================
-// GLASS ROOM
-// ================================================================
-
-class _GlassRoomCard extends StatelessWidget {
-  final Widget child;
-
-  _GlassRoomCard({
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.primary.withValues(alpha: 0.035),
-            blurRadius: 24,
-            spreadRadius: -4,
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: Stack(
-          children: [
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              child: Container(
-                width: 3,
-                color: AppTheme.primary.withValues(alpha: 0.75),
-              ),
-            ),
-            _GlassContainer(
-              borderRadius: 22,
-              padding: EdgeInsets.zero,
-              child: Material(
-                color: Colors.transparent,
-                child: child,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ================================================================
-// GLASS AVATAR
-// ================================================================
+// ============================================================
+// AVATAR / ICON / ACTIONS / HEADERS / MENUS / DIALOGS
+// ============================================================
 
 class _GlassAvatar extends StatelessWidget {
   final dynamic user;
 
-  _GlassAvatar({
-    required this.user,
-  });
+  _GlassAvatar({required this.user});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       width: 42,
       height: 42,
-      padding: EdgeInsets.all(2),
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: AppTheme.glassLight,
         border: Border.all(
-          color: AppTheme.primary.withValues(
-            alpha: 0.35,
-          ),
+          color: AppTheme.primary.withValues(alpha: 0.35),
         ),
       ),
       child: CircleAvatar(
@@ -1527,8 +1765,7 @@ class _GlassAvatar extends StatelessWidget {
         child: user.avatar == null
             ? Text(
           user.displayName.isNotEmpty
-              ? user.displayName[0]
-              .toUpperCase()
+              ? user.displayName[0].toUpperCase()
               : '?',
           style: TextStyle(
             color: AppTheme.primary,
@@ -1540,10 +1777,6 @@ class _GlassAvatar extends StatelessWidget {
     );
   }
 }
-
-// ================================================================
-// GLASS ICON
-// ================================================================
 
 class _GlassIcon extends StatelessWidget {
   final IconData icon;
@@ -1563,19 +1796,13 @@ class _GlassIcon extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: color.withValues(
-          alpha: 0.10,
-        ),
+        color: color.withValues(alpha: 0.10),
         border: Border.all(
-          color: color.withValues(
-            alpha: 0.20,
-          ),
+          color: color.withValues(alpha: 0.20),
         ),
         boxShadow: [
           BoxShadow(
-            color: color.withValues(
-              alpha: 0.10,
-            ),
+            color: color.withValues(alpha: 0.10),
             blurRadius: 30,
           ),
         ],
@@ -1588,10 +1815,6 @@ class _GlassIcon extends StatelessWidget {
     );
   }
 }
-
-// ================================================================
-// BOTTOM ACTION
-// ================================================================
 
 class _BottomAction extends StatelessWidget {
   final IconData icon;
@@ -1609,12 +1832,15 @@ class _BottomAction extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () { AppHaptics.selection(); onTap(); },
+        onTap: () {
+          AppHaptics.selection();
+          onTap();
+        },
         borderRadius: BorderRadius.circular(20),
         splashColor: AppTheme.primary.withValues(alpha: 0.12),
         highlightColor: AppTheme.primary.withValues(alpha: 0.06),
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 9),
+          padding: const EdgeInsets.symmetric(vertical: 9),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -1631,7 +1857,7 @@ class _BottomAction extends StatelessWidget {
                   size: 19,
                 ),
               ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               Text(
                 label,
                 maxLines: 1,
@@ -1649,11 +1875,6 @@ class _BottomAction extends StatelessWidget {
     );
   }
 }
-
-// ================================================================
-// // ================================================================
-// LARGE ACTION
-// ================================================================
 
 class _LargeAction extends StatelessWidget {
   final IconData icon;
@@ -1678,7 +1899,10 @@ class _LargeAction extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           splashColor: AppTheme.primary.withValues(alpha: 0.10),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 15),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 15,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -1695,7 +1919,7 @@ class _LargeAction extends StatelessWidget {
                     size: 20,
                   ),
                 ),
-                SizedBox(width: 9),
+                const SizedBox(width: 9),
                 Flexible(
                   child: Text(
                     title,
@@ -1718,71 +1942,6 @@ class _LargeAction extends StatelessWidget {
   }
 }
 
-// ============================================================
-// ROOMS HEADER
-// ============================================================
-
-class _RoomsHeader extends StatelessWidget {
-  final int count;
-
-  _RoomsHeader({required this.count});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Твои пространства',
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              SizedBox(height: 3),
-              Text(
-                'Выбери чат и продолжай общение',
-                style: TextStyle(
-                  color: AppTheme.textSecondary,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Container(
-          padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppTheme.primary.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: AppTheme.primary.withValues(alpha: 0.18),
-            ),
-          ),
-          child: Text(
-            '$count',
-            style: TextStyle(
-              color: AppTheme.primary,
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-// ================================================================
-}
-// GLASS MENU BUTTON
-// ================================================================
-
 class _GlassMenuButton extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -1799,37 +1958,30 @@ class _GlassMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-        minVerticalPadding: 8,
-        onTap: () { AppHaptics.selection(); onTap(); },
-        leading: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: color.withValues(
-              alpha: 0.10,
-            ),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            icon,
-            color: color,
-            size: 21,
-          ),
+      minVerticalPadding: 8,
+      onTap: () {
+        AppHaptics.selection();
+        onTap();
+      },
+      leading: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
         ),
-        title: Text(
-          title,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.w600,
-          ),
+        child: Icon(icon, color: color, size: 21),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w600,
         ),
+      ),
     );
   }
 }
-
-// ================================================================
-// GLASS TEXT FIELD
-// ================================================================
 
 class _GlassTextField extends StatelessWidget {
   final TextEditingController controller;
@@ -1849,24 +2001,15 @@ class _GlassTextField extends StatelessWidget {
     return TextField(
       controller: controller,
       autocorrect: false,
-      style: TextStyle(
-        color: AppTheme.textPrimary,
-      ),
+      style: TextStyle(color: AppTheme.textPrimary),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        prefixIcon: Icon(
-          icon,
-          color: AppTheme.primary,
-        ),
+        prefixIcon: Icon(icon, color: AppTheme.primary),
       ),
     );
   }
 }
-
-// ================================================================
-// GLASS DIALOG
-// ================================================================
 
 class _GlassDialog extends StatelessWidget {
   final IconData icon;
@@ -1889,50 +2032,41 @@ class _GlassDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     return Dialog(
       backgroundColor: Colors.transparent,
-      insetPadding: EdgeInsets.symmetric(
+      insetPadding: const EdgeInsets.symmetric(
         horizontal: 20,
         vertical: 24,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(28),
         child: BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: 25,
-            sigmaY: 25,
-          ),
+          filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
           child: Container(
-            padding: EdgeInsets.all(20),
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: AppTheme.isLight ? Colors.white.withValues(alpha: .94) : AppTheme.surface.withValues(alpha: .88),
+              color: AppTheme.isLight
+                  ? Colors.white.withValues(alpha: .94)
+                  : AppTheme.surface.withValues(alpha: .88),
               borderRadius: BorderRadius.circular(28),
               border: Border.all(color: AppTheme.glassBorderStrong),
             ),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment:
-                CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    crossAxisAlignment:
-                    CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
                         width: 44,
                         height: 44,
                         decoration: BoxDecoration(
-                          color: iconColor.withValues(
-                            alpha: 0.12,
-                          ),
-                          borderRadius:
-                          BorderRadius.circular(14),
+                          color: iconColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Icon(
-                          icon,
-                          color: iconColor,
-                        ),
+                        child: Icon(icon, color: iconColor),
                       ),
-                      SizedBox(width: 12),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Text(
                           title,
@@ -1945,9 +2079,7 @@ class _GlassDialog extends StatelessWidget {
                       ),
                     ],
                   ),
-
-                  SizedBox(height: 12),
-
+                  const SizedBox(height: 12),
                   Text(
                     message,
                     style: TextStyle(
@@ -1956,17 +2088,12 @@ class _GlassDialog extends StatelessWidget {
                       height: 1.45,
                     ),
                   ),
-
                   if (content != null) ...[
-                    SizedBox(height: 18),
+                    const SizedBox(height: 18),
                     content!,
                   ],
-
-                  SizedBox(height: 20),
-
-                  Row(
-                    children: actions,
-                  ),
+                  const SizedBox(height: 20),
+                  Row(children: actions),
                 ],
               ),
             ),
@@ -1976,10 +2103,6 @@ class _GlassDialog extends StatelessWidget {
     );
   }
 }
-
-// ================================================================
-// DIALOG BUTTON
-// ================================================================
 
 class _DialogButton extends StatelessWidget {
   final String title;
@@ -2002,15 +2125,16 @@ class _DialogButton extends StatelessWidget {
         color: filled ? color : AppTheme.glassLight,
         borderRadius: BorderRadius.circular(15),
         child: InkWell(
-          onTap: () { AppHaptics.light(); onTap(); },
+          onTap: () {
+            AppHaptics.light();
+            onTap();
+          },
           borderRadius: BorderRadius.circular(15),
           child: Center(
             child: Text(
               title,
               style: TextStyle(
-                color: filled
-                    ? Colors.black
-                    : color,
+                color: filled ? Colors.black : color,
                 fontWeight: FontWeight.w700,
                 fontSize: 13,
               ),
@@ -2022,32 +2146,32 @@ class _DialogButton extends StatelessWidget {
   }
 }
 
-// ================================================================
-// GLASS BOTTOM SHEET
-// ================================================================
+// ============================================================
+// GLASS BOTTOM SHEET (прозрачный)
+// ============================================================
 
 class _GlassBottomSheet extends StatelessWidget {
   final Widget child;
 
-  _GlassBottomSheet({
-    required this.child,
-  });
+  _GlassBottomSheet({required this.child});
 
   @override
   Widget build(BuildContext context) {
     return ClipRRect(
-      borderRadius: BorderRadius.vertical(
+      borderRadius: const BorderRadius.vertical(
         top: Radius.circular(30),
       ),
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: 25,
-          sigmaY: 25,
-        ),
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
         child: Container(
           decoration: BoxDecoration(
-            color: AppTheme.isLight ? Colors.white.withValues(alpha: .94) : AppTheme.surface.withValues(alpha: .92),
-            border: Border(top: BorderSide(color: AppTheme.glassBorderStrong)),
+            color: Colors.white.withValues(alpha: 0.04),
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(30),
+            ),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.10),
+            ),
           ),
           child: child,
         ),

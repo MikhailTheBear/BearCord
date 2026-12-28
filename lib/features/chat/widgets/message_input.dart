@@ -39,6 +39,9 @@ class MessageInput extends StatefulWidget {
 }
 
 class _MessageInputState extends State<MessageInput> {
+
+  final LayerLink _formatLink = LayerLink();
+  OverlayEntry? _formatOverlay;
   final ImagePicker _picker = ImagePicker();
 
   bool get _hasText => widget.controller.text.trim().isNotEmpty;
@@ -51,6 +54,8 @@ class _MessageInputState extends State<MessageInput> {
 
   @override
   void dispose() {
+    _formatOverlay?.remove();
+    _formatOverlay = null;
     widget.controller.removeListener(_onTextChanged);
     super.dispose();
   }
@@ -61,6 +66,8 @@ class _MessageInputState extends State<MessageInput> {
       widget.onTypingChanged?.call(widget.controller.text);
     }
   }
+
+
 
   void _applyFormatting(String format) {
     final controller = widget.controller;
@@ -177,6 +184,72 @@ class _MessageInputState extends State<MessageInput> {
     );
   }
 
+
+  void _showFormatMenu() {
+    if (_formatOverlay != null) {
+      _formatOverlay!.remove();
+      _formatOverlay = null;
+      return;
+    }
+
+    final overlay = Overlay.of(context);
+    _formatOverlay = OverlayEntry(
+      builder: (overlayContext) {
+        return Stack(
+          children: [
+            // Тап вне меню — закрыть
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  _formatOverlay?.remove();
+                  _formatOverlay = null;
+                },
+              ),
+            ),
+            // Само меню над кнопкой «A»
+            CompositedTransformFollower(
+              link: _formatLink,
+              showWhenUnlinked: false,
+              targetAnchor: Alignment.topLeft,
+              followerAnchor: Alignment.bottomLeft,
+              offset: const Offset(0, -8),
+              child: Material(
+                color: Colors.transparent,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.0, end: 1.0),
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutBack,
+                  builder: (context, value, child) {
+                    return Opacity(
+                      opacity: value.clamp(0.0, 1.0),
+                      child: Transform.scale(
+                        scale: 0.85 + 0.15 * value,
+                        alignment: Alignment.bottomLeft,
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _GlassFormatMenu(
+                    onSelect: (value) {
+                      _formatOverlay?.remove();
+                      _formatOverlay = null;
+                      _applyFormatting(value);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    overlay.insert(_formatOverlay!);
+  }
+
+
+
   // ============================================================
   // IMAGE
   // ============================================================
@@ -227,14 +300,10 @@ class _MessageInputState extends State<MessageInput> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.pickFiles(
-        allowMultiple: false,
-        withData: false,
-      );
+      // pickFile() возвращает PlatformFile?, при отмене — null
+      final file = await FilePicker.pickFile();
 
-      if (result == null || result.files.isEmpty) return;
-
-      final file = result.files.first;
+      if (file == null) return;
 
       if (file.path == null) {
         _showError('Не удалось получить файл');
@@ -366,29 +435,13 @@ class _MessageInputState extends State<MessageInput> {
                                 onTap: _showAddMenu,
                                 size: compact ? 40 : 44,
                               ),
-                              PopupMenuButton<String>(
-                                tooltip: 'Форматирование',
-                                padding: EdgeInsets.zero,
-                                onSelected: _applyFormatting,
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 'bold', child: Text('Жирный')),
-                                  PopupMenuItem(value: 'italic', child: Text('Курсив')),
-                                  PopupMenuItem(value: 'strike', child: Text('Зачёркнутый')),
-                                  PopupMenuItem(value: 'code', child: Text('Код')),
-                                  PopupMenuItem(value: 'spoiler', child: Text('Спойлер')),
-                                  PopupMenuItem(value: 'codeblock', child: Text('Блок кода')),
-                                  PopupMenuItem(value: 'quote', child: Text('Цитата')),
-                                  PopupMenuItem(value: 'link', child: Text('Ссылка')),
-                                  PopupMenuItem(value: 'math', child: Text('LaTeX-формула')),
-                                ],
-                                child: SizedBox(
-                                  width: compact ? 40 : 44,
-                                  height: compact ? 40 : 44,
-                                  child: Icon(
-                                    Icons.text_format_rounded,
-                                    color: AppTheme.textSecondary,
-                                    size: compact ? 20 : 22,
-                                  ),
+                              CompositedTransformTarget(
+                                link: _formatLink,
+                                child: _CapsuleIconButton(
+                                  icon: Icons.text_format_rounded,
+                                  tooltip: 'Форматирование',
+                                  onTap: _showFormatMenu,
+                                  size: compact ? 40 : 44,
                                 ),
                               ),
                             ],
@@ -1487,6 +1540,79 @@ class _CapsuleIconButton extends StatelessWidget {
               color: AppTheme.textSecondary,
               size: size * 0.52,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassFormatMenu extends StatelessWidget {
+  final ValueChanged<String> onSelect;
+
+  const _GlassFormatMenu({required this.onSelect});
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+        child: Container(
+          width: 220,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.12),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.25),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _row('bold', Icons.format_bold_rounded, 'Жирный'),
+              _row('italic', Icons.format_italic_rounded, 'Курсив'),
+              _row('strike', Icons.format_strikethrough_rounded, 'Зачёркнутый'),
+              _row('code', Icons.code_rounded, 'Код'),
+              _row('spoiler', Icons.visibility_off_rounded, 'Спойлер'),
+              _row('codeblock', Icons.data_object_rounded, 'Блок кода'),
+              _row('quote', Icons.format_quote_rounded, 'Цитата'),
+              _row('link', Icons.link_rounded, 'Ссылка'),
+              _row('math', Icons.functions_rounded, 'LaTeX-формула'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String value, IconData icon, String label) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => onSelect(value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              Icon(icon, color: AppTheme.primary, size: 20),
+              const SizedBox(width: 12),
+              Text(
+                label,
+                style: TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
       ),

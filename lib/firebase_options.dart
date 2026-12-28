@@ -17,10 +17,7 @@ import 'package:flutter/foundation.dart'
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
-      throw UnsupportedError(
-        'DefaultFirebaseOptions have not been configured for web - '
-        'you can reconfigure this by running the FlutterFire CLI again.',
-      );
+      return web;
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
@@ -28,15 +25,9 @@ class DefaultFirebaseOptions {
       case TargetPlatform.iOS:
         return ios;
       case TargetPlatform.macOS:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for macos - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return macos;
       case TargetPlatform.windows:
-        throw UnsupportedError(
-          'DefaultFirebaseOptions have not been configured for windows - '
-          'you can reconfigure this by running the FlutterFire CLI again.',
-        );
+        return windows;
       case TargetPlatform.linux:
         throw UnsupportedError(
           'DefaultFirebaseOptions have not been configured for linux - '
@@ -56,7 +47,6 @@ class DefaultFirebaseOptions {
     projectId: 'bearcord',
     storageBucket: 'bearcord.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyANLv_PZh20lYnQCxVBZB1KNutVx7QSG28',
     appId: '1:458246123903:ios:11f13b856c6df2b172aa4a',
@@ -64,5 +54,33 @@ class DefaultFirebaseOptions {
     projectId: 'bearcord',
     storageBucket: 'bearcord.firebasestorage.app',
     iosBundleId: 'tailsbear.ru.bearcord',
+  );
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyCHl8uOSDVvEJAJk-yYF81ARKJOb4DwysI',
+    appId: '1:458246123903:web:479f05c5e1fa68c672aa4a',
+    messagingSenderId: '458246123903',
+    projectId: 'bearcord',
+    authDomain: 'bearcord.firebaseapp.com',
+    storageBucket: 'bearcord.firebasestorage.app',
+    measurementId: 'G-45PGNZK2BG',
+  );
+
+  static const FirebaseOptions macos = FirebaseOptions(
+    apiKey: 'AIzaSyANLv_PZh20lYnQCxVBZB1KNutVx7QSG28',
+    appId: '1:458246123903:ios:11f13b856c6df2b172aa4a',
+    messagingSenderId: '458246123903',
+    projectId: 'bearcord',
+    storageBucket: 'bearcord.firebasestorage.app',
+    iosBundleId: 'tailsbear.ru.bearcord',
+  );
+
+  static const FirebaseOptions windows = FirebaseOptions(
+    apiKey: 'AIzaSyCHl8uOSDVvEJAJk-yYF81ARKJOb4DwysI',
+    appId: '1:458246123903:web:5f7250760b7d8b7272aa4a',
+    messagingSenderId: '458246123903',
+    projectId: 'bearcord',
+    authDomain: 'bearcord.firebaseapp.com',
+    storageBucket: 'bearcord.firebasestorage.app',
+    measurementId: 'G-Q0G1T7C6KX',
   );
 }
